@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+site/
+.pytest_cache/
+.ruff_cache/
+*.onnx
+*.onnx.json
