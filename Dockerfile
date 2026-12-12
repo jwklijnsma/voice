@@ -3,7 +3,7 @@
 #
 #   docker build -t voice .
 #   docker run -p 8765:8765 -e VOICE_OLLAMA_URL=http://192.168.1.20:11434 -v voice-cache:/root/.cache voice
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
