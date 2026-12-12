@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Voice · Nederlands → فارسی</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23d9480f'/%3E%3Crect x='12' y='6' width='8' height='14' rx='4' fill='white'/%3E%3Cpath d='M9 15a7 7 0 0 0 14 0M16 22v4' stroke='white' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <h1>Voice <span class="dim">Nederlands</span> <span class="arrow">→</span> <span class="fa" lang="fa" dir="rtl">فارسی</span></h1>
+    </div>
+    <div class="pills">
+      <span id="pill-stt" class="pill" title="Speech recognition">STT …</span>
+      <span id="pill-llm" class="pill" title="Translation model">Ollama …</span>
+      <button id="btn-settings" class="icon" title="Settings" aria-label="Settings">⚙</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="transcript" aria-live="polite">
+      <div id="empty" class="empty">
+        <p>Press the microphone and speak Dutch.<br>The Farsi translation appears as you talk.</p>
+        <p class="fa big" lang="fa" dir="rtl">ترجمهٔ زنده از هلندی به فارسی</p>
+        <p class="hint">Everything runs on your own machines: Whisper for speech, Ollama for translation.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="controls">
+      <button id="btn-mic" class="mic" aria-pressed="false" title="Start / stop (space)">
+        <span class="mic-icon" aria-hidden="true"></span><span id="mic-label">Start</span>
+      </button>
+      <div class="meter" aria-hidden="true"><div id="meter-bar"></div></div>
+      <form id="text-form" class="text-form">
+        <input id="text-in" type="text" lang="nl" placeholder="…or type Dutch and press Enter" autocomplete="off">
+      </form>
+      <div class="actions">
+        <button id="btn-big" class="icon" title="Large Farsi view (F)" aria-label="Large view">⤢</button>
+        <button id="btn-copy" class="icon" title="Copy conversation" aria-label="Copy">⧉</button>
+        <button id="btn-save" class="icon" title="Download as text" aria-label="Download">⭳</button>
+        <button id="btn-clear" class="icon" title="Clear" aria-label="Clear">✕</button>
+      </div>
+    </div>
+    <div id="toast" role="status"></div>
+  </footer>
+
+  <dialog id="settings">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <label>Translation model
+        <select id="set-model"></select>
+      </label>
+      <label>Farsi style
+        <select id="set-style">
+          <option value="spoken">Spoken, everyday (محاوره‌ای)</option>
+          <option value="formal">Formal, written (کتابی)</option>
+        </select>
+      </label>
+      <label>Sentence ends after a pause of
+        <select id="set-pause">
+          <option value="400">0.4 s - fastest</option>
+          <option value="650">0.65 s - balanced</option>
+          <option value="1000">1 s - calm speaker</option>
+        </select>
+      </label>
+      <label class="check"><input id="set-speak" type="checkbox"> Speak the Farsi translation</label>
+      <label class="check"><input id="set-showpartial" type="checkbox" checked> Show Dutch while speaking</label>
+      <label>Microphone
+        <select id="set-mic"><option value="">Default</option></select>
+      </label>
+      <p id="set-info" class="hint"></p>
+      <menu><button value="ok" class="primary">Done</button></menu>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

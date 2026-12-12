@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice"
+version = "0.1.0"
+description = "Real-time Dutch speech to Farsi (Persian) translation with local AI: Whisper + Ollama, in your browser"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "Jan Wiebe Klijnsma" }]
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "httpx>=0.27",
+  "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# Speech recognition. Install one: faster-whisper (Linux/Windows/Intel Mac, CUDA or CPU)
+# or mlx-whisper (Apple Silicon, uses the GPU through MLX).
+whisper = ["faster-whisper>=1.1"]
+mlx = ["mlx-whisper>=0.4"]
+# Farsi speech output with Piper voices (runs on the CPU).
+tts = ["piper-tts>=1.3"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.6"]
+
+[project.scripts]
+voice = "voice.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/jwklijnsma/voice"
+Documentation = "https://jwklijnsma.github.io/voice/"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+voice = ["static/*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

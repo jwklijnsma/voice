@@ -1,0 +1,84 @@
+name: Lint
+
+# Runs with no secrets, so it is safe for every push and pull request.
+on:
+  push:
+  pull_request:
+  # Called by release.yml, so a release is only tagged on a commit that passes.
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to check
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (Python ${{ matrix.python }})
+    runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # A venv that every step activates: on a self-hosted runner pip's console
+      # scripts were not always on PATH.
+      - name: Python venv with the app and tools
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install -q -e ".[dev]"
+      - name: ruff
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          ruff check .
+          ruff format --check --diff . || echo "::notice::ruff format would change files (not enforced)"
+      - name: Unit tests (fake Whisper and Ollama)
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pytest -q
+      - name: CLI works
+        run: |
+          . "$RUNNER_TEMP/venv/bin/activate"
+          voice --version
+          voice serve --help >/dev/null
+
+  scripts:
+    runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: JavaScript syntax
+        run: for f in src/voice/static/*.js; do node --check "$f"; done
+
+  docker:
+    runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Build the image
+        run: docker build -t voice:ci .
+      - name: Server starts and answers
+        run: |
+          docker run -d --name voice -p 8765:8765 voice:ci
+          for _ in $(seq 1 30); do
+            curl -fs http://127.0.0.1:8765/api/status && exit 0
+            sleep 1
+          done
+          docker logs voice
+          exit 1
