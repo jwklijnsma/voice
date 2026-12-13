@@ -16,10 +16,11 @@ The tests use a fake Whisper and a fake Ollama, so they need neither.
 |---|---|
 | `src/voice/audio.py` | sentence detection (energy VAD) |
 | `src/voice/stt.py` | Whisper backends and hallucination filter |
-| `src/voice/translate.py` | Ollama client, prompts, failover |
+| `src/voice/translate.py` | Ollama client, prompts (both directions), failover |
+| `src/voice/tls.py` | local certificate authority for `--https` |
 | `src/voice/session.py` | the per-connection pipeline |
 | `src/voice/server.py` | FastAPI app |
-| `src/voice/static/` | the web UI (no build step) |
+| `src/voice/static/` | the web and phone UI, manifest, service worker, icons (no build step) |
 | `scripts/install-macos.sh` | macOS installer and app launcher |
 | `docs/` | this site ([Zensical](https://zensical.org)) |
 

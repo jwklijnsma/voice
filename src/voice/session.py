@@ -1,9 +1,11 @@
-"""One live translation session (one browser tab) over a WebSocket.
+"""One live conversation (one browser tab or phone) over a WebSocket.
 
 Pipeline, each stage its own task so nothing waits on the slowest step:
 
-    mic PCM --> Segmenter --> [utterances] --> STT --> [Dutch text] --> Ollama --> Farsi (+ speech)
-                   \\--> live partial transcripts while you speak
+    mic PCM --> Segmenter --> [utterances] --> Whisper (Dutch or Farsi?) --> [text]
+            --> Ollama (to the other language) --> translation (+ speech)
+
+While someone speaks, live partial transcripts are sent too.
 """
 
 from __future__ import annotations
@@ -18,27 +20,31 @@ from collections.abc import Awaitable, Callable
 import numpy as np
 
 from .audio import SAMPLE_RATE, Segmenter, pcm16_to_float
-from .config import Settings
+from .config import Settings, guess_lang, other
 
 log = logging.getLogger("voice.session")
 
 Send = Callable[[dict], Awaitable[None]]
+SOURCES = ("auto", "nl", "fa")
 
 
 class Session:
     PARTIAL_EVERY = 0.7  # seconds between live partial transcripts
 
-    def __init__(self, settings: Settings, stt, translator, tts, send: Send) -> None:
+    def __init__(self, settings: Settings, stt, translator, voices: dict | None, send: Send) -> None:
         self.s = settings
         self.stt = stt
         self.translator = translator
-        self.tts = tts
+        self.voices = voices or {}
         self.send = send
         self.seg = Segmenter(silence_ms=settings.silence_ms, max_segment_s=settings.max_segment_s)
         self.model = settings.model
         self.style = settings.style
-        self.speak = False
-        self.history: deque[tuple[str, str]] = deque(maxlen=max(0, settings.context_turns))
+        self.source = settings.source if settings.source in SOURCES else "auto"
+        self.speak: set[str] = set()  # languages the server speaks (the browser does the rest)
+        # The conversation so far as {"nl": ..., "fa": ...} pairs, for translation context.
+        self.history: deque[dict] = deque(maxlen=max(0, settings.context_turns))
+        self.last_lang = "nl" if self.source == "auto" else self.source
         self._audio_q: asyncio.Queue = asyncio.Queue()
         self._text_q: asyncio.Queue = asyncio.Queue()
         self._next_id = 0
@@ -49,7 +55,10 @@ class Session:
         self._last_level = 0.0
 
     def start(self) -> None:
-        self._tasks = [asyncio.create_task(self._stt_worker()), asyncio.create_task(self._translate_worker())]
+        self._tasks = [
+            asyncio.create_task(self._stt_worker()),
+            asyncio.create_task(self._translate_worker()),
+        ]
 
     async def close(self) -> None:
         for t in [*self._tasks, self._partial_task]:
@@ -60,6 +69,9 @@ class Session:
     def _new_id(self) -> int:
         self._next_id += 1
         return self._next_id
+
+    def _fixed_lang(self) -> str | None:
+        return None if self.source == "auto" else self.source
 
     # -- input -------------------------------------------------------------
 
@@ -97,62 +109,85 @@ class Session:
 
     async def _partial(self, uid: int, audio: np.ndarray) -> None:
         try:
-            text = await asyncio.to_thread(self.stt.transcribe, audio, final=False, prompt=self._prompt())
+            # No language detection for partials: the last sentence's language is the best guess.
+            lang = self._fixed_lang() or self.last_lang
+            text, lang = await asyncio.to_thread(
+                self.stt.transcribe, audio, final=False, prompt=self._prompt(lang), language=lang
+            )
             if text and uid == self._current_id:
-                await self.send({"type": "partial", "id": uid, "nl": text})
+                await self.send({"type": "partial", "id": uid, "lang": lang, "text": text})
         except asyncio.CancelledError:
             raise
         except Exception as e:
             log.debug("partial failed: %s", e)
+
+    async def _discard_current(self) -> None:
+        if self._current_id is not None:
+            await self.send({"type": "discard", "id": self._current_id})
+            self._current_id = None
 
     async def on_control(self, msg: dict) -> None:
         kind = msg.get("type")
         if kind == "config":
             self.model = msg.get("model") or self.model
             self.style = msg.get("style") or self.style
-            self.speak = bool(msg.get("speak", self.speak))
+            if msg.get("source") in SOURCES:
+                self.source = msg["source"]
+                if self.source != "auto":
+                    self.last_lang = self.source
+            if "speak" in msg:
+                self.speak = {lang for lang in (msg.get("speak") or []) if lang in ("nl", "fa")}
             if msg.get("silence_ms"):
                 self.seg.set_silence_ms(int(msg["silence_ms"]))
         elif kind == "flush":
             utt = self.seg.flush()
             if utt is not None:
                 await self._queue_utterance(utt)
-            elif self._current_id is not None:
-                await self.send({"type": "discard", "id": self._current_id})
-                self._current_id = None
+            else:
+                await self._discard_current()
+        elif kind == "drop":
+            # The phone is about to say a translation out loud: forget what the mic picked up
+            # so far, so its own voice is not translated back.
+            self.seg.flush()
+            await self._discard_current()
         elif kind == "text" and str(msg.get("text", "")).strip():
             uid = self._new_id()
             text = str(msg["text"]).strip()[:2000]
-            await self.send({"type": "final", "id": uid, "nl": text})
-            await self._text_q.put((uid, text))
+            lang = msg.get("lang") if msg.get("lang") in ("nl", "fa") else guess_lang(text)
+            await self.send({"type": "final", "id": uid, "lang": lang, "text": text})
+            await self._text_q.put((uid, text, lang))
         elif kind == "clear":
             self.history.clear()
 
     # -- workers -----------------------------------------------------------
 
-    def _prompt(self) -> str:
-        # The last Dutch sentences help Whisper with names and spelling.
-        return " ".join(nl for nl, _ in list(self.history)[-2:])[-200:]
+    def _prompt(self, lang: str) -> str:
+        # The last sentences in this language help Whisper with names and spelling.
+        return " ".join(h[lang] for h in list(self.history)[-2:] if h.get(lang))[-200:]
 
     async def _stt_worker(self) -> None:
         while True:
             uid, audio = await self._audio_q.get()
             try:
                 t0 = time.monotonic()
-                text = await asyncio.to_thread(self.stt.transcribe, audio, final=True, prompt=self._prompt())
+                fixed = self._fixed_lang()
+                text, lang = await asyncio.to_thread(
+                    self.stt.transcribe,
+                    audio,
+                    final=True,
+                    prompt=self._prompt(fixed or self.last_lang),
+                    language=fixed,
+                )
                 if not text:
                     await self.send({"type": "discard", "id": uid})
                     continue
-                await self.send(
-                    {
-                        "type": "final",
-                        "id": uid,
-                        "nl": text,
-                        "stt_ms": int((time.monotonic() - t0) * 1000),
-                        "audio_s": round(len(audio) / SAMPLE_RATE, 2),
-                    }
-                )
-                await self._text_q.put((uid, text))
+                self.last_lang = lang
+                await self.send({
+                    "type": "final", "id": uid, "lang": lang, "text": text,
+                    "stt_ms": int((time.monotonic() - t0) * 1000),
+                    "audio_s": round(len(audio) / SAMPLE_RATE, 2),
+                })  # fmt: skip
+                await self._text_q.put((uid, text, lang))
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -161,32 +196,33 @@ class Session:
 
     async def _translate_worker(self) -> None:
         while True:
-            uid, text = await self._text_q.get()
+            uid, text, src = await self._text_q.get()
+            tgt = other(src)
             t0 = time.monotonic()
             first = None
             parts: list[str] = []
+            context = [(h[src], h[tgt]) for h in self.history]
             try:
                 async for piece in self.translator.stream(
-                    text, context=list(self.history), model=self.model, style=self.style
+                    text, context=context, model=self.model, style=self.style, source=src, target=tgt
                 ):
                     if first is None:
                         first = time.monotonic()
                     parts.append(piece)
-                    await self.send({"type": "fa_delta", "id": uid, "text": piece})
-                fa = "".join(parts).strip()
-                self.history.append((text, fa))
-                done = {
-                    "type": "fa_done",
-                    "id": uid,
-                    "fa": fa,
-                    "model": self.model,
+                    await self.send({"type": "tr_delta", "id": uid, "lang": tgt, "text": piece})
+                out = "".join(parts).strip()
+                self.history.append({src: text, tgt: out})
+                await self.send({
+                    "type": "tr_done", "id": uid, "lang": tgt, "text": out, "model": self.model,
                     "ms": int((time.monotonic() - t0) * 1000),
                     "first_ms": int(((first or time.monotonic()) - t0) * 1000),
-                }
-                await self.send(done)
-                if self.speak and self.tts and fa:
-                    wav = await asyncio.to_thread(self.tts.synthesize, fa)
-                    await self.send({"type": "tts", "id": uid, "wav": base64.b64encode(wav).decode()})
+                })  # fmt: skip
+                voice = self.voices.get(tgt)
+                if out and voice and tgt in self.speak:
+                    wav = await asyncio.to_thread(voice.synthesize, out)
+                    await self.send(
+                        {"type": "tts", "id": uid, "lang": tgt, "wav": base64.b64encode(wav).decode()}
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception as e:

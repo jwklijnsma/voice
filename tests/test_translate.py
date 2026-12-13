@@ -3,7 +3,8 @@ import json
 import httpx
 import pytest
 
-from voice.stt import clean
+from voice.config import guess_lang, other
+from voice.stt import clean, pick_language
 from voice.translate import ThinkFilter, Translator, build_messages
 
 
@@ -16,6 +17,15 @@ def test_messages_carry_context():
 
 def test_formal_style():
     assert "written Persian" in build_messages("x", "qwen3", "formal")[0]["content"]
+
+
+def test_farsi_to_dutch():
+    msgs = build_messages("سلام", "gemma4:12b", "spoken", [("خوبی؟", "Gaat het?")], source="fa", target="nl")
+    assert "spoken Dutch" in msgs[0]["content"]
+    assert msgs[1]["content"] == "خوبی؟" and msgs[2]["content"] == "Gaat het?"
+    assert "u-vorm" in build_messages("x", "m", "formal", source="fa", target="nl")[0]["content"]
+    tg = build_messages("سلام", "translategemma:12b", source="fa", target="nl")[0]["content"]
+    assert "Persian (fa) to Dutch (nl)" in tg
 
 
 def test_translategemma_uses_its_own_prompt():
@@ -89,4 +99,31 @@ async def test_missing_model_is_reported():
     tr = Translator(["http://gpu:11434"], "gemma4:12b", client=httpx.AsyncClient(transport=transport))
     with pytest.raises(RuntimeError, match="ollama pull gemma4:12b"):
         await tr.translate("Hallo")
+    await tr.aclose()
+
+
+def test_clean_drops_farsi_subtitle_lines():
+    assert clean("زیرنویس توسط ...") == ""
+    assert clean("سلام، خوبی؟") == "سلام، خوبی؟"
+
+
+def test_pick_language_only_dutch_or_farsi():
+    assert pick_language([("fa", 0.6), ("ar", 0.3)]) == "fa"
+    assert pick_language([("ar", 0.7), ("nl", 0.2)]) == "fa"  # Farsi heard as Arabic
+    assert pick_language([("de", 0.5), ("fa", 0.1)]) == "nl"  # short Dutch heard as German
+    assert pick_language([("nl", 0.9), ("fa", 0.05)]) == "nl"
+    assert pick_language([("ja", 0.9)], fallback="fa") == "fa"
+
+
+def test_guess_lang_by_script():
+    assert guess_lang("Hoe gaat het?") == "nl"
+    assert guess_lang("حالت چطوره؟") == "fa"
+    assert other("nl") == "fa" and other("fa") == "nl"
+
+
+async def test_stream_passes_direction():
+    transport, calls = fake_ollama("Hallo")
+    tr = Translator(["http://gpu:11434"], "gemma4:12b", client=httpx.AsyncClient(transport=transport))
+    assert await tr.translate("سلام", source="fa", target="nl") == "Hallo"
+    assert "spoken Dutch" in calls[-1]["messages"][0]["content"]
     await tr.aclose()

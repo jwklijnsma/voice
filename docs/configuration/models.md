@@ -21,6 +21,10 @@ break can take a few seconds longer.
 
 ## Speech recognition (Whisper)
 
+Farsi needs a big Whisper model: `large-v3-turbo` (the default on Apple Silicon and
+NVIDIA) recognises it well; `small` (the CPU default) is fine for Dutch but weak for
+Farsi. For two-way use on a CPU, try `--stt-model medium`.
+
 | Backend | Model | When |
 |---|---|---|
 | `mlx` | `mlx-community/whisper-large-v3-turbo` (default) | Apple Silicon |
@@ -33,9 +37,11 @@ Dutch fine-tune converted to CTranslate2.
 
 ## Farsi voices (Piper)
 
-`fa_IR-gyro-medium` (default in the installer), `fa_IR-amir-medium`,
-`fa_IR-reza_ibrahim-medium`, `fa_IR-ganji-medium`. Download one with:
+Farsi: `fa_IR-gyro-medium` (default in the installer), `fa_IR-amir-medium`,
+`fa_IR-reza_ibrahim-medium`, `fa_IR-ganji-medium`.
+Dutch: `nl_NL-mls-medium` (default), `nl_BE-nathalie-medium`, `nl_BE-rdh-medium`.
+Download with:
 
 ```bash
-python -m piper_tts.download_voices fa_IR-amir-medium --download-dir ~/.voice/voices
+python -m piper_tts.download_voices fa_IR-amir-medium nl_BE-nathalie-medium --download-dir ~/.voice/voices
 ```

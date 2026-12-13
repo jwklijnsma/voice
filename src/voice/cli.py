@@ -1,4 +1,4 @@
-"""voice - real-time Dutch speech to Farsi with local AI.
+"""voice - real-time Dutch <-> Farsi speech translation with local AI.
 
 voice serve              start the web app on http://127.0.0.1:8765
 voice check              check Ollama, the model and speech recognition
@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 from . import __version__
 from .config import Settings
@@ -23,7 +24,16 @@ def _settings(a: argparse.Namespace) -> Settings:
     s = Settings()
     if getattr(a, "ollama", None):
         s.ollama_hosts = [h.strip().rstrip("/") for h in a.ollama.split(",") if h.strip()]
-    for name in ("model", "style", "stt_backend", "stt_model", "stt_device", "tts_voice"):
+    for name in (
+        "model",
+        "style",
+        "source",
+        "stt_backend",
+        "stt_model",
+        "stt_device",
+        "tts_voice",
+        "tts_voice_nl",
+    ):
         v = getattr(a, name, None)
         if v:
             setattr(s, name, v)
@@ -44,25 +54,38 @@ def cmd_serve(a: argparse.Namespace) -> int:
     from .server import create_app
 
     s = _settings(a)
-    app = create_app(s)
-    scheme = "https" if a.ssl_certfile else "http"
-    host_shown = "localhost" if a.host in ("127.0.0.1", "0.0.0.0", "::") else a.host
+    certfile, keyfile, ca = a.ssl_certfile, a.ssl_keyfile, None
+    host = a.host
+    if a.https:
+        from . import tls
+
+        certfile, keyfile, ca = (str(p) for p in tls.ensure(Path(a.tls_dir).expanduser(), a.tls_host))
+        if host == "127.0.0.1":
+            host = "0.0.0.0"  # --https is for phones on the network
+    app = create_app(s, ca_cert=Path(ca) if ca else None)
+    scheme = "https" if certfile else "http"
+    host_shown = "localhost" if host in ("127.0.0.1", "0.0.0.0", "::") else host
     url = f"{scheme}://{host_shown}:{a.port}/"
     print(f"voice {__version__}: {url}  (Ollama {', '.join(s.ollama_hosts)}, model {s.model})")
-    if a.host not in ("127.0.0.1", "localhost", "::1") and not a.ssl_certfile:
+    if a.https:
+        from . import tls
+
+        for u in tls.lan_urls(a.port):
+            print(f"  on your phone: {u}   (first install the certificate: {u}ca.crt)")
+    elif host not in ("127.0.0.1", "localhost", "::1") and not certfile:
         print(
-            "note: browsers only allow the microphone on https:// or localhost; "
-            "use --ssl-certfile/--ssl-keyfile for other devices."
+            "note: browsers and phones only allow the microphone on https:// or localhost; "
+            "use --https (or --ssl-certfile/--ssl-keyfile) for other devices."
         )
     if a.open:
         threading.Thread(target=lambda: (time.sleep(1.5), webbrowser.open(url)), daemon=True).start()
     uvicorn.run(
         app,
-        host=a.host,
+        host=host,
         port=a.port,
         log_level=a.log_level,
-        ssl_certfile=a.ssl_certfile,
-        ssl_keyfile=a.ssl_keyfile,
+        ssl_certfile=certfile,
+        ssl_keyfile=keyfile,
         ws_max_size=4 * 1024 * 1024,
     )
     return 0
@@ -85,6 +108,8 @@ def cmd_check(a: argparse.Namespace) -> int:
             t0 = time.monotonic()
             fa = await tr.translate("Goedemorgen, hoe gaat het met je?")
             print(f"model {s.model} on {host}: {fa}  ({time.monotonic() - t0:.1f}s)")
+            nl = await tr.translate("صبح بخیر، حالت چطوره؟", source="fa", target="nl")
+            print(f"  and back: {nl}")
             return True
         except Exception as e:
             print(f"translation: FAILED - {e}")
@@ -102,15 +127,17 @@ def cmd_check(a: argparse.Namespace) -> int:
 
 
 def cmd_translate(a: argparse.Namespace) -> int:
+    from .config import guess_lang, other
     from .translate import Translator
 
     s = _settings(a)
-    text = " ".join(a.text) if a.text else sys.stdin.read()
+    text = (" ".join(a.text) if a.text else sys.stdin.read()).strip()
+    src = guess_lang(text)
 
     async def run() -> None:
         tr = Translator(s.ollama_hosts, s.model, s.style)
         try:
-            async for piece in tr.stream(text.strip()):
+            async for piece in tr.stream(text, source=src, target=other(src)):
                 print(piece, end="", flush=True)
             print()
         finally:
@@ -138,7 +165,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--stt-model", help="Whisper model (e.g. small, large-v3-turbo, mlx-community/...)")
     p.add_argument("--stt-device", choices=["auto", "cpu", "cuda"])
     p.add_argument("--silence-ms", type=int, help="pause that ends a sentence (default 650)")
-    p.add_argument("--tts-voice", help="Piper .onnx voice for spoken Farsi output")
+    p.add_argument(
+        "--source",
+        choices=["auto", "nl", "fa"],
+        help="who speaks: auto = Dutch and Farsi, detected per sentence (default)",
+    )
+    p.add_argument("--tts-voice", help="Piper .onnx voice for spoken Farsi")
+    p.add_argument("--tts-voice-nl", help="Piper .onnx voice for spoken Dutch")
+    p.add_argument(
+        "--https",
+        action="store_true",
+        help="serve over https with a local certificate, for phones on your network",
+    )
+    p.add_argument("--tls-dir", default="~/.voice/tls", help="where --https keeps its certificates")
+    p.add_argument(
+        "--tls-host",
+        action="append",
+        default=[],
+        help="extra name or IP for the --https certificate (repeatable)",
+    )
     p.add_argument("--ssl-certfile")
     p.add_argument("--ssl-keyfile")
     p.add_argument("--log-level", default="info")
@@ -149,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--stt-backend", choices=["auto", "faster-whisper", "mlx"])
     p.set_defaults(func=cmd_check)
 
-    p = sub.add_parser("translate", help="translate Dutch text (argument or stdin)")
+    p = sub.add_parser("translate", help="translate Dutch or Farsi text (argument or stdin)")
     _common(p)
     p.add_argument("text", nargs="*")
     p.set_defaults(func=cmd_translate)

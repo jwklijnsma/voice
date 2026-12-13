@@ -3,10 +3,28 @@
 Start with `voice check`: it shows which Ollama servers are up, translates one
 test sentence and tells you which Whisper backend will be used.
 
-## "The microphone needs https:// or http://localhost"
+## "The microphone needs https://"
 
-The browser blocks the microphone on plain `http://` to anything other than
-`localhost`. Use HTTPS - see [Web version](getting-started/web.md#https-for-other-devices).
+Browsers and phones block the microphone on plain `http://` to anything other than
+`localhost`. Start the server with `--https` and trust its certificate on the phone -
+see [Phone app and calls](getting-started/phone.md).
+
+## A sentence is translated into the wrong language
+
+Voice detects Dutch or Farsi per sentence. Very short sentences ("ja", "oké") are the
+hardest. When only one person speaks, set **Who speaks** in ⚙ to that language. On a
+CPU, use a bigger Whisper model (see [Models](configuration/models.md)).
+
+## During a call the caller doesn't hear the Dutch
+
+Turn on **🔊 NL**, turn the Voice device's volume up and lay it close to the phone on
+speaker. If there is no voice: ⚙ shows *Dutch speech: no voice* - install the Piper
+Dutch voice on the server or a Dutch voice on the device.
+
+## Voice translates its own speech
+
+It shouldn't: Voice stops listening while it speaks. If the room echoes for long, set
+the pause to 1 s and keep the devices a bit further apart.
 
 ## The browser never asks for the microphone
 

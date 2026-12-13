@@ -1,12 +1,13 @@
 # Voice
 
-**Speak Dutch, read Farsi - live, and entirely on your own machines.**
+**Dutch ⇄ Farsi, live, and entirely on your own machines.**
 
-Voice listens to your microphone, writes down what you say in Dutch with
-[Whisper](https://github.com/openai/whisper) and translates every sentence into
-Persian (Farsi) with a model on your own [Ollama](https://ollama.com) server.
-The translation streams in while you are still talking. Nothing goes to a cloud
-service.
+Voice listens to your microphone, hears whether someone speaks Dutch or Farsi
+with [Whisper](https://github.com/openai/whisper), and translates every sentence
+into the other language with a model on your own [Ollama](https://ollama.com)
+server. The translation streams in while people are still talking, and can be
+spoken aloud. It also works for **phone calls** on speaker. Nothing goes to a
+cloud service.
 
 ![Voice in the browser](assets/screenshot-light.png)
 
@@ -15,6 +16,10 @@ service.
 -   :material-apple: **[macOS app](getting-started/macos.md)**
 
     One install script, then *Voice* in Launchpad. Whisper runs on the Apple GPU.
+
+-   :material-cellphone: **[Phone app and calls](getting-started/phone.md)**
+
+    iPhone and Android. Translate a phone call on speaker, both ways.
 
 -   :material-web: **[Web version](getting-started/web.md)**
 
@@ -34,24 +39,27 @@ service.
 
 | Feature | What you get |
 |---|---|
-| **Live** | Dutch appears while you speak; each sentence is translated the moment you pause, token by token |
+| **Two-way** | Dutch → Farsi and Farsi → Dutch; the language is detected per sentence |
+| **Live** | Text appears while someone speaks; each sentence is translated the moment they pause, token by token |
+| **Phone calls** | Put the call on speaker: Voice shows the Farsi and says the Dutch aloud for the caller |
+| **Phone app** | Install it on iPhone or Android from the browser; no app store |
 | **Local AI** | Whisper (faster-whisper or MLX) for speech, any Ollama model for translation |
-| **Spoken or formal Farsi** | Everyday محاوره‌ای Persian, or standard written کتابی Persian |
+| **Spoken or formal** | Everyday Persian (محاوره‌ای) and *je/jij* Dutch, or written Persian (کتابی) and *u* Dutch |
 | **Context-aware** | The last few sentences go along with each translation, so names and tone stay consistent |
 | **Several Ollama servers** | Give a list; the first one that is up and has the model is used |
-| **Farsi speech** | Optional: the translation read aloud by a local [Piper](https://github.com/OHF-Voice/piper1-gpl) voice |
-| **Large view** | Farsi only, in big type, to turn the screen towards the listener |
-| **Type too** | Type Dutch instead of speaking; copy or download the conversation |
-| **macOS and web** | A Mac app (Apple Silicon or Intel), or a server with a web UI for any browser |
+| **Speech** | Translations read aloud by local [Piper](https://github.com/OHF-Voice/piper1-gpl) voices or the phone's own voice |
+| **Large view** | Farsi in big type, to turn the screen towards the reader |
+| **Type too** | Type Dutch or Farsi instead of speaking; copy or download the conversation |
+| **macOS, web, phone** | A Mac app (Apple Silicon or Intel), a server with a web UI, and a phone app |
 
 ## The big picture
 
 ```mermaid
 flowchart LR
-    mic["🎙 Microphone<br/>(browser)"] -- "16 kHz audio<br/>WebSocket" --> vad["Sentence<br/>detection"]
-    vad --> stt["Whisper<br/>(Dutch)"]
-    stt -- "Dutch text" --> llm["Ollama<br/>(gemma4:12b)"]
-    llm -- "Farsi, streamed" --> ui["Browser"]
+    mic["🎙 Microphone<br/>(phone / browser)"] -- "16 kHz audio<br/>WebSocket" --> vad["Sentence<br/>detection"]
+    vad --> stt["Whisper<br/>Dutch or Farsi?"]
+    stt -- "text" --> llm["Ollama<br/>(gemma4:12b)"]
+    llm -- "other language,<br/>streamed" --> ui["Phone / browser"]
     llm -.-> tts["Piper voice<br/>(optional)"] -.-> ui
 ```
 
