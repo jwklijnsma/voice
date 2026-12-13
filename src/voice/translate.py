@@ -1,4 +1,4 @@
-"""Dutch -> Farsi translation through one or more Ollama servers, streamed token by token."""
+"""Dutch <-> Farsi translation through one or more Ollama servers, streamed token by token."""
 
 from __future__ import annotations
 
@@ -11,41 +11,68 @@ import httpx
 
 log = logging.getLogger("voice.translate")
 
+# System prompts per (target language, style). The input is always a live speech
+# transcript, so it may lack punctuation or contain small recognition errors.
+_TRANSCRIPT = (
+    "The input is a speech transcript and may lack punctuation or contain small recognition "
+    "errors: translate the intended meaning. "
+)
 STYLES = {
-    "spoken": (
+    ("fa", "spoken"): (
         "You are a live interpreter. Translate what the Dutch speaker says into natural, everyday "
         "spoken Persian (Farsi, as spoken in Iran, محاوره‌ای), the way a Persian speaker would say it. "
-        "Keep names, numbers and the tone. The input is a speech transcript and may lack punctuation "
-        "or contain small recognition errors: translate the intended meaning. "
-        "Output only the Persian translation in Persian script, nothing else."
+        "Keep names, numbers and the tone. "
+        + _TRANSCRIPT
+        + "Output only the Persian translation in Persian script, nothing else."
     ),
-    "formal": (
+    ("fa", "formal"): (
         "You are a professional translator. Translate the Dutch text into correct, standard written "
-        "Persian (Farsi, کتابی). Keep names, numbers and meaning exact. The input is a speech "
-        "transcript and may lack punctuation: translate the intended meaning. "
-        "Output only the Persian translation in Persian script, nothing else."
+        "Persian (Farsi, کتابی). Keep names, numbers and meaning exact. "
+        + _TRANSCRIPT
+        + "Output only the Persian translation in Persian script, nothing else."
+    ),
+    ("nl", "spoken"): (
+        "You are a live interpreter. Translate what the Persian (Farsi) speaker says into natural, "
+        "everyday spoken Dutch, the way a Dutch person would say it on the phone (je/jij unless the "
+        "speaker is clearly formal). Keep names, numbers and the tone. "
+        + _TRANSCRIPT
+        + "Output only the Dutch translation, nothing else."
+    ),
+    ("nl", "formal"): (
+        "You are a professional translator. Translate the Persian (Farsi) text into correct, polite "
+        "Dutch (u-vorm). Keep names, numbers and meaning exact. "
+        + _TRANSCRIPT
+        + "Output only the Dutch translation, nothing else."
     ),
 }
 
 _TRANSLATEGEMMA = (
-    "You are a professional Dutch (nl) to Persian (fa) translator. Your goal is to accurately convey "
-    "the meaning and nuances of the original Dutch text while adhering to Persian grammar, vocabulary, "
-    "and cultural sensitivities.\nProduce only the Persian translation, without any additional "
-    "explanations or commentary. Please translate the following Dutch text into Persian:\n\n\n{text}"
+    "You are a professional {S} ({s}) to {T} ({t}) translator. Your goal is to accurately convey "
+    "the meaning and nuances of the original {S} text while adhering to {T} grammar, vocabulary, "
+    "and cultural sensitivities.\nProduce only the {T} translation, without any additional "
+    "explanations or commentary. Please translate the following {S} text into {T}:\n\n\n{text}"
 )
+_NAMES = {"nl": "Dutch", "fa": "Persian"}
 
 
 def build_messages(
-    text: str, model: str, style: str = "spoken", context: Sequence[tuple[str, str]] = ()
+    text: str,
+    model: str,
+    style: str = "spoken",
+    context: Sequence[tuple[str, str]] = (),
+    source: str = "nl",
+    target: str = "fa",
 ) -> list[dict]:
-    """Chat messages for one translation; earlier sentence pairs keep the translation consistent."""
+    """Chat messages for one translation; earlier sentence pairs (source, target) keep it consistent."""
     if "translategemma" in model:
         # TranslateGemma is trained on one fixed prompt and no system message.
-        return [{"role": "user", "content": _TRANSLATEGEMMA.format(text=text)}]
-    msgs = [{"role": "system", "content": STYLES.get(style, STYLES["spoken"])}]
-    for nl, fa in context:
-        msgs.append({"role": "user", "content": nl})
-        msgs.append({"role": "assistant", "content": fa})
+        prompt = _TRANSLATEGEMMA.format(S=_NAMES[source], s=source, T=_NAMES[target], t=target, text=text)
+        return [{"role": "user", "content": prompt}]
+    system = STYLES.get((target, style)) or STYLES[(target, "spoken")]
+    msgs = [{"role": "system", "content": system}]
+    for src, tgt in context:
+        msgs.append({"role": "user", "content": src})
+        msgs.append({"role": "assistant", "content": tgt})
     msgs.append({"role": "user", "content": text})
     return msgs
 
@@ -139,12 +166,14 @@ class Translator:
         context: Sequence[tuple[str, str]] = (),
         model: str | None = None,
         style: str | None = None,
+        source: str = "nl",
+        target: str = "fa",
     ) -> AsyncIterator[str]:
         model = model or self.model
         host = await self.host_for(model)
         body: dict = {
             "model": model,
-            "messages": build_messages(text, model, style or self.style, context),
+            "messages": build_messages(text, model, style or self.style, context, source, target),
             "stream": True,
             "keep_alive": "30m",
             "options": {"temperature": 0.2, "num_ctx": 2048},

@@ -1,4 +1,9 @@
-"""Speech recognition backends: faster-whisper (CPU/CUDA) and mlx-whisper (Apple Silicon)."""
+"""Speech recognition: faster-whisper (CPU/CUDA) and mlx-whisper (Apple Silicon).
+
+Each utterance is either Dutch or Farsi. With language=None the language is detected,
+but only Dutch and Farsi are allowed: Whisper often mistakes Farsi for Arabic or Urdu,
+and short Dutch for German or Afrikaans.
+"""
 
 from __future__ import annotations
 
@@ -6,16 +11,25 @@ import logging
 import platform
 import re
 import threading
+from collections.abc import Sequence
 from typing import Protocol
 
 import numpy as np
 
 log = logging.getLogger("voice.stt")
 
-# Lines Whisper tends to invent on silence or noise, mostly from Dutch TV subtitles.
+ALLOWED = ("nl", "fa")
+# What Whisper may say instead, mapped to the language it most likely was.
+_NEAR = {
+    "fa": "fa", "ar": "fa", "ur": "fa", "ps": "fa", "tg": "fa", "ku": "fa", "az": "fa",
+    "nl": "nl", "af": "nl", "de": "nl", "fy": "nl", "en": "nl", "lb": "nl", "da": "nl",
+}  # fmt: skip
+
+# Lines Whisper tends to invent on silence or noise, mostly from TV subtitles.
 _HALLUCINATIONS = re.compile(
     r"(ondertitel|amara\.org|bedankt voor het kijken|bedankt voor het luisteren|"
-    r"tv gelderland|abonneer|subtitles by|thanks for watching|^\W*muziek\W*$|^\W*\[.*\]\W*$)",
+    r"tv gelderland|abonneer|subtitles by|thanks for watching|^\W*muziek\W*$|^\W*\[.*\]\W*$|"
+    r"زیرنویس|مشترک شوید|ممنون که تماشا)",
     re.IGNORECASE,
 )
 
@@ -29,11 +43,27 @@ def clean(text: str) -> str:
     return text
 
 
+def pick_language(
+    probs: Sequence[tuple[str, float]], allowed: Sequence[str] = ALLOWED, fallback: str = "nl"
+) -> str:
+    """Most likely allowed language from Whisper's (language, probability) list."""
+    score = dict.fromkeys(allowed, 0.0)
+    for lang, p in probs:
+        target = lang if lang in score else _NEAR.get(lang)
+        if target in score:
+            # a near language counts for half: evidence, not the language itself
+            score[target] += p if lang == target else p / 2
+    best = max(score, key=score.get)
+    return best if score[best] > 0 else fallback
+
+
 class Transcriber(Protocol):
     name: str
     model_name: str
 
-    def transcribe(self, audio: np.ndarray, *, final: bool, prompt: str = "") -> str: ...
+    def transcribe(
+        self, audio: np.ndarray, *, final: bool, prompt: str = "", language: str | None = None
+    ) -> tuple[str, str]: ...
 
 
 def _is_apple_silicon() -> bool:
@@ -49,7 +79,7 @@ def _has(module: str) -> bool:
 class FasterWhisper:
     name = "faster-whisper"
 
-    def __init__(self, model: str = "", device: str = "auto", language: str = "nl") -> None:
+    def __init__(self, model: str = "", device: str = "auto") -> None:
         from faster_whisper import WhisperModel
 
         if device == "auto":
@@ -59,57 +89,63 @@ class FasterWhisper:
         compute = "float16" if device == "cuda" else "int8"
         log.info("loading faster-whisper %s on %s (%s)", self.model_name, device, compute)
         self.model = WhisperModel(self.model_name, device=device, compute_type=compute)
-        self.language = language
         self.device = device
 
-    def transcribe(self, audio: np.ndarray, *, final: bool, prompt: str = "") -> str:
+    def transcribe(
+        self, audio: np.ndarray, *, final: bool, prompt: str = "", language: str | None = None
+    ) -> tuple[str, str]:
+        if language is None:
+            _, _, probs = self.model.detect_language(audio)
+            language = pick_language(probs)
         segments, _ = self.model.transcribe(
             audio,
-            language=self.language,
+            language=language,
             beam_size=5 if final else 1,
             vad_filter=False,
             condition_on_previous_text=False,
             initial_prompt=prompt or None,
             without_timestamps=True,
         )
-        parts = []
-        for s in segments:
-            if s.no_speech_prob > 0.6 and s.avg_logprob < -1.0:
-                continue
-            parts.append(s.text)
-        return clean(" ".join(parts))
+        parts = [s.text for s in segments if not (s.no_speech_prob > 0.6 and s.avg_logprob < -1.0)]
+        return clean(" ".join(parts)), language
 
 
 class MlxWhisper:
     name = "mlx"
 
-    def __init__(self, model: str = "", language: str = "nl") -> None:
+    def __init__(self, model: str = "") -> None:
         import mlx_whisper
 
         self._mlx = mlx_whisper
         self.model_name = model or "mlx-community/whisper-large-v3-turbo"
-        self.language = language
-        # Load the weights now instead of on the first sentence.
         log.info("loading mlx-whisper %s", self.model_name)
-        self._mlx.transcribe(
-            np.zeros(16000, dtype=np.float32), path_or_hf_repo=self.model_name, language=language
-        )
+        self._run(np.zeros(16000, dtype=np.float32), "nl", "")  # load the weights now
 
-    def transcribe(self, audio: np.ndarray, *, final: bool, prompt: str = "") -> str:
-        out = self._mlx.transcribe(
+    def _run(self, audio: np.ndarray, language: str | None, prompt: str) -> dict:
+        return self._mlx.transcribe(
             audio,
             path_or_hf_repo=self.model_name,
-            language=self.language,
+            language=language,
             condition_on_previous_text=False,
             initial_prompt=prompt or None,
             temperature=0.0,
         )
+
+    def transcribe(
+        self, audio: np.ndarray, *, final: bool, prompt: str = "", language: str | None = None
+    ) -> tuple[str, str]:
+        out = self._run(audio, language, prompt)
+        if language is None:
+            detected = out.get("language") or "nl"
+            language = _NEAR.get(detected, "nl")
+            if detected != language:  # e.g. Farsi heard as Arabic: run again as Farsi
+                out = self._run(audio, language, prompt)
         parts = [
             s["text"]
             for s in out.get("segments", [])
             if not (s.get("no_speech_prob", 0) > 0.6 and s.get("avg_logprob", 0) < -1.0)
         ]
-        return clean(" ".join(parts))
+        return clean(" ".join(parts)), language
 
 
 def _cuda_available() -> bool:
@@ -136,12 +172,12 @@ def pick_backend(backend: str) -> str:
     )
 
 
-def load(backend: str = "auto", model: str = "", device: str = "auto", language: str = "nl") -> Transcriber:
+def load(backend: str = "auto", model: str = "", device: str = "auto") -> Transcriber:
     backend = pick_backend(backend)
     if backend == "mlx":
-        return MlxWhisper(model, language)
+        return MlxWhisper(model)
     if backend == "faster-whisper":
-        return FasterWhisper(model, device, language)
+        return FasterWhisper(model, device)
     raise ValueError(f"unknown STT backend {backend!r} (use auto, faster-whisper or mlx)")
 
 
@@ -176,9 +212,11 @@ class LazyTranscriber:
             return {"ready": True, "backend": self._model.name, "model": self._model.model_name}
         return {"ready": False, "error": self.error}
 
-    def transcribe(self, audio: np.ndarray, *, final: bool, prompt: str = "") -> str:
+    def transcribe(
+        self, audio: np.ndarray, *, final: bool, prompt: str = "", language: str | None = None
+    ) -> tuple[str, str]:
         self._ready.wait()
         if self._model is None:
             raise RuntimeError(self.error or "speech recognition not loaded")
         with self.lock:
-            return self._model.transcribe(audio, final=final, prompt=prompt)
+            return self._model.transcribe(audio, final=final, prompt=prompt, language=language)

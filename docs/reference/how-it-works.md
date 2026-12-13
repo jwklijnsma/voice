@@ -8,15 +8,16 @@ sequenceDiagram
     participant O as Ollama
     B->>S: 16 kHz PCM, every 100 ms (WebSocket)
     S->>W: utterance so far (every 0.7 s while speaking)
-    W-->>S: partial Dutch
+    W-->>S: partial text
     S-->>B: partial
     Note over S: pause detected - sentence done
-    S->>W: whole sentence (beam search)
-    W-->>S: Dutch
+    S->>W: whole sentence: Dutch or Farsi? then transcribe (beam search)
+    W-->>S: text + language
     S-->>B: final
-    S->>O: /api/chat, stream, with the last 3 sentence pairs
-    O-->>S: Farsi tokens
-    S-->>B: fa_delta … fa_done
+    S->>O: /api/chat to the other language, with the last 3 sentence pairs
+    O-->>S: translation tokens
+    S-->>B: tr_delta … tr_done
+    S-->>B: tts (when speaking is on)
 ```
 
 ## In the browser
@@ -38,6 +39,21 @@ Whisper recognises whole sentences far better than fixed chunks, which is why
 Voice waits for the pause for the final text and only shows quick partial guesses
 while you speak.
 
+## Dutch or Farsi?
+
+For every finished sentence Whisper's language detection runs first, but only Dutch
+and Farsi can win: Whisper often hears Farsi as Arabic or Urdu, and a short Dutch
+sentence as German or Afrikaans, so those count (at half weight) towards Farsi and
+Dutch. The sentence is then transcribed in that language and translated into the
+other one. Partial guesses skip detection and use the language of the last sentence.
+
+## Speaking without hearing itself
+
+When the phone speaks a translation it tells the server (`drop`) to forget anything
+the microphone picked up, and ignores the microphone until 0.4 s after it finished
+speaking. That keeps Voice from translating its own voice - and means one person
+talks at a time.
+
 ## Three stages, three queues
 
 Recognition and translation run as separate tasks, so sentence 2 is being
@@ -46,9 +62,9 @@ run when Whisper is idle, so they never delay a final sentence.
 
 ## Translation
 
-Each sentence goes to Ollama's `/api/chat` with a system prompt for the chosen
-style, the last three Dutch/Farsi pairs as earlier turns (so pronouns, names and
-register stay consistent), and `think: false`. The answer is streamed to the
+Each sentence goes to Ollama's `/api/chat` with a system prompt for the target
+language and style, the last three sentence pairs (in the same direction) as earlier
+turns (so pronouns, names and register stay consistent), and `think: false`. The answer is streamed to the
 browser token by token. `translategemma` models get the fixed prompt they were
 trained on instead.
 
