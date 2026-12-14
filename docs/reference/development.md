@@ -39,7 +39,7 @@ zensical serve
 | `docs.yml` | builds this site (strict) and publishes it to GitHub Pages from `main` |
 | `reviewdog.yml` | actionlint, shellcheck, ruff and yamllint findings as PR comments |
 | `release.yml` / `auto-release.yml` | tag and GitHub release after merged PRs |
-| `renovate.yml` / `automerge.yml` | dependency updates, merged when green (patch/minor) |
+| `automerge.yml` | dependency updates, merged when green (patch/minor) |
 
 Jobs run on `ubuntu-latest`. To use a self-hosted runner, set the repository
 variable `RUNS_ON` to its labels as JSON, e.g. `["self-hosted","projects"]`.
