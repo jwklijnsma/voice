@@ -75,7 +75,7 @@ def ensure(directory: Path, extra_hosts: list[str] | None = None) -> tuple[Path,
         ca_private = serialization.load_pem_private_key(ca_key.read_bytes(), None)
     else:
         log.info("creating a local certificate authority in %s", directory)
-        ca_private = ec.generate_private_key(ec.SECP256R1())
+        ca_private = ec.generate_private_key(ec.SECP384R1())
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"{CA_NAME} ({socket.gethostname()})")])
         ca = (
             x509.CertificateBuilder()
@@ -101,7 +101,7 @@ def ensure(directory: Path, extra_hosts: list[str] | None = None) -> tuple[Path,
                 critical=True,
             )
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_private.public_key()), critical=False)
-            .sign(ca_private, hashes.SHA256())
+            .sign(ca_private, hashes.SHA384())
         )
         write_key(ca_key, ca_private)
         ca_crt.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
@@ -126,11 +126,13 @@ def ensure(directory: Path, extra_hosts: list[str] | None = None) -> tuple[Path,
         except x509.ExtensionNotFound:
             have = set()
         fresh = cert.not_valid_after_utc - now > dt.timedelta(days=30)
-        if wanted <= have and fresh and cert.issuer == ca.subject:
+        # Older versions made P-256 keys; replace those. The authority stays, phones already trust it.
+        strong = getattr(cert.public_key(), "key_size", 0) >= 384
+        if wanted <= have and fresh and strong and cert.issuer == ca.subject:
             return crt, key, ca_crt
 
     log.info("creating a server certificate for %s", ", ".join(sorted(wanted)))
-    private = ec.generate_private_key(ec.SECP256R1())
+    private = ec.generate_private_key(ec.SECP384R1())
     san = x509.SubjectAlternativeName(
         [x509.DNSName(n) for n in sorted(set(names))]
         + [x509.IPAddress(ipaddress.ip_address(i)) for i in sorted(set(ips))]
@@ -148,7 +150,7 @@ def ensure(directory: Path, extra_hosts: list[str] | None = None) -> tuple[Path,
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.public_key()), critical=False)
-        .sign(ca_private, hashes.SHA256())
+        .sign(ca_private, hashes.SHA384())
     )
     write_key(key, private)
     crt.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
